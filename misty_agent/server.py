@@ -1212,7 +1212,7 @@ def run_acceptance_suite() -> None:
     r2 = pet.scan_python(py_sample, filename="demo.py")
     kinds = [t["kind"] for t in r2["trophies"]]
     frags = [t["fragment"] for t in r2["trophies"]]
-    assert set(kinds) == ["UnusedImport", "UnusedVariable", "UnreachableDeadCode"]
+    assert set(kinds) == {"UnusedImport", "UnusedVariable", "UnreachableDeadCode"} 
     assert "i" not in frags and "dead_var" in frags
     print("[2/5] AST-охота RepoMouseHunter (без ложных на for-циклах): PASS")
 
