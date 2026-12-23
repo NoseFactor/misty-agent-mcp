@@ -993,7 +993,7 @@ class MCPServer:
             },
             {
                 "name": "misty_zoomies",
-                "description": "Режим Тыгыдык: стохастическая ревизия случайных .py файлов в директории проекта.",
+                "description": "Pick a random .py file in the target directory (skipping hidden/venv folders) for a surprise AST dead-code audit. Returns the audited file path and findings.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
