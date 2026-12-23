@@ -968,7 +968,7 @@ class MCPServer:
         return [
             {
                 "name": "misty_hunt_stream",
-                "description": "Пропустить текст/ответ модели через кольцевой буфер Мисти: вырезать glitch-токены и починить битый JSON.",
+                "description":"Sanitize LLM output chunks by stripping leaked control tokens, fixing broken UTF-8, and auto-closing truncated JSON via a ring buffer. Returns cleaned text and updates pet pride.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
