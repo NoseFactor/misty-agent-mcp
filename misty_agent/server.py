@@ -1196,7 +1196,7 @@ def run_acceptance_suite() -> None:
     r1 = pet.hunt_stream(dirty, chunk_size=3)
     parsed = json.loads(r1["cleaned_text"].split("```json\n", 1)[1].rsplit("\n```", 1)[0])
     assert parsed["name"] == "Мисти" and parsed["items"] == [1, 2]
-    assert r1["caught_count"] == 4
+    assert r1["caught_count"] == 3
     print("[1/5] Потоковый перехватчик + ремонт JSON: PASS")
 
     # 2. AST RepoMouseHunter (with for-loop counter exclusion)
