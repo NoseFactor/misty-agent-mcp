@@ -981,7 +981,7 @@ class MCPServer:
             },
             {
                 "name": "misty_scan_python",
-                "description": "Отправить питомца на AST-охоту в Python-код за неиспользуемыми импортами, переменными и мёртвым кодом.",
+                "description": "Run static AST analysis on Python source code to find unused imports, unreferenced variables, and unreachable code. Returns structured findings and updates pet trophies.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
