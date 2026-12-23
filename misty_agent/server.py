@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Misty-Agent MCP Server v0.9.0
+Misty-Agent MCP Server v0.9.2
 Deterministic streaming filter, JSON repair, AST dead-code scanner,
 morphological pet profiles, reward calibration, persistent memory,
 and background file watcher.
