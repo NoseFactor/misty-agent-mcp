@@ -1003,7 +1003,7 @@ class MCPServer:
             },
             {
                 "name": "misty_pet",
-                "description": "Погладить питомца (praise) за полезную находку или отметить ложную тревогу (false_alarm) для калибровки весов.",
+                "description": "Reward ('praise') or calibrate ('false_alarm') the pet companion to adjust anomaly sensitivity weights on disk. Returns updated mood/pride stats.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
