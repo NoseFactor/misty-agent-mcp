@@ -34,7 +34,7 @@ class TrophyLog:
         self.items: List[Trophy] = []
 
     def add(self, hunter: str, kind: str, fragment: str, offset: int, context: str) -> None:
-        safe_frag = repr(fragment).replace("\n", "\\n")[:120]
+        safe_frag = str(fragment).replace("\r", "\\r").replace("\n", "\\n")[:120]
         safe_ctx = repr(context).replace("\n", "\\n")[:160]
         self.items.append(Trophy(hunter, kind, safe_frag, offset, safe_ctx))
 
@@ -1213,7 +1213,7 @@ def run_acceptance_suite() -> None:
     kinds = [t["kind"] for t in r2["trophies"]]
     frags = [t["fragment"] for t in r2["trophies"]]
     assert set(kinds) == {"UnusedImport", "UnusedVariable", "UnreachableDeadCode"} 
-    assert "'i'" not in frags and "'dead_var'" in frags
+    assert "i" not in frags and "dead_var" in frags
     print("[2/5] AST-охота RepoMouseHunter (без ложных на for-циклах): PASS")
 
     # 3. Character profiles + morphological agreement + RewardEngine
@@ -1227,7 +1227,7 @@ def run_acceptance_suite() -> None:
     pet2 = MistyPet(pet_name="Мисти", state_path=tmp_state)
     assert pet2.profile.name == "Спартак"
     assert pet2.sessions == 2
-    assert pet2.trophies.count() >= 6
+    assert pet2.trophies.count() >= 7
     print("[4/5] Персистентная память (перезагрузка состояния): PASS")
 
     # 5. JSON-RPC MCP protocol
