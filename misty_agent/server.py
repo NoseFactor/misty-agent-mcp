@@ -1019,7 +1019,7 @@ class MCPServer:
             },
             {
                 "name": "misty_switch_pet",
-                "description": "Сменить активного персонажа (Мисти, Мася, Шейла, Лео, Спартак или своё имя с выбором рода f/m/n).",
+                "description": "Switch the active companion to a preset ('Мисти', 'Мася', 'Шейла', 'Лео', 'Спартак') or custom name with Russian grammatical gender ('f', 'm', 'n'). Persists profile to disk.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
