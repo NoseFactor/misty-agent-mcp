@@ -1031,7 +1031,7 @@ class MCPServer:
             },
             {
                 "name": "misty_reset_memory",
-                "description": • "Irreversibly clear the saved trophy log and reset mood/pride meters and sensitivity weights to defaults while keeping the current pet name and gender."
+                "description": "Irreversibly clear the saved trophy log and reset mood/pride meters and sensitivity weights to defaults while keeping the current pet name and gender."
 ,
                 "inputSchema": {"type": "object", "properties": {}},
             },
