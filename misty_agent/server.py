@@ -1014,7 +1014,7 @@ class MCPServer:
             },
             {
                 "name": "misty_status",
-                "description": "Показать ветеринарный паспорт питомца, шкалы гордости/настроения и копилку трофеев.",
+                "description": "Read-only status check returning the active pet's passport, mood/pride levels, watcher state, sensitivity weights, and recent trophy log.",
                 "inputSchema": {"type": "object", "properties": {}},
             },
             {
