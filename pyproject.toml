@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "misty-agent"
+version = "0.9.0"
+description = "Ultra-lightweight zero-dependency MCP server & autonomous virtual pet companion for catching glitch tokens, broken JSON, and dead code."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+    { name = "NoseFactor" }
+]
+keywords = ["mcp", "model-context-protocol", "ai-agent", "llm", "streaming", "static-analysis", "ast"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/NoseFactor/misty-agent-mcp"
+Repository = "https://github.com/NoseFactor/misty-agent-mcp.git"
+Issues = "https://github.com/NoseFactor/misty-agent-mcp/issues"
+
+[project.scripts]
+misty-agent = "misty_agent.server:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["misty_agent*"]
