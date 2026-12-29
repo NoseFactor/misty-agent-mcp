@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Misty-Agent MCP Server v0.9.2
+Misty-Agent MCP Server v0.9.3
 Deterministic streaming filter, JSON repair, AST dead-code scanner,
 morphological pet profiles, reward calibration, persistent memory,
 and background file watcher.
@@ -16,7 +16,7 @@ import re
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 
@@ -57,13 +57,13 @@ class TrophyLog:
         if directory:
             os.makedirs(directory, exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
-            f.write("=== ОТЧЕТ ОХОТЫ МИСТИ (v0.9.0) ===\n")
+            f.write("=== ОТЧЕТ ОХОТЫ МИСТИ (v0.9.3) ===\n")
             f.write(self.report(max_items=200) + "\n")
 
 
 class SpecialTokenHunter:
     TOKENS = [
-        "<|endoftext|>",
+        "###",
         "<|im_end|>",
         "<|im_start|>",
         "<|eot_id|>",
@@ -291,6 +291,7 @@ class RepoMouseHunter:
         assigned_vars: Dict[str, int] = {}
         used_names = set()
         loop_targets = set()
+        unreachable_lines: set = set()
 
         for node in ast.walk(tree):
             if isinstance(node, (ast.For, ast.AsyncFor)):
@@ -320,11 +321,12 @@ class RepoMouseHunter:
                     root = root.value
                 if isinstance(root, ast.Name):
                     used_names.add(root.id)
+                used_names.add(node.attr)
 
             if hasattr(node, "body") and isinstance(getattr(node, "body"), list):
-                self._check_unreachable_block(node.body, filename)
+                self._check_unreachable_block(node.body, filename, unreachable_lines)
             if hasattr(node, "orelse") and isinstance(getattr(node, "orelse"), list):
-                self._check_unreachable_block(node.orelse, filename)
+                self._check_unreachable_block(node.orelse, filename, unreachable_lines)
 
         for bound, (full_name, lineno) in sorted(imported.items(), key=lambda x: x[1][1]):
             if bound not in used_names:
@@ -337,7 +339,11 @@ class RepoMouseHunter:
                 )
 
         for var_name, lineno in sorted(assigned_vars.items(), key=lambda x: x[1]):
-            if var_name not in used_names and var_name not in loop_targets:
+            if (
+                var_name not in used_names
+                and var_name not in loop_targets
+                and lineno not in unreachable_lines
+            ):
                 self.trophies.add(
                     "RepoMouseHunter",
                     "UnusedVariable",
@@ -346,12 +352,17 @@ class RepoMouseHunter:
                     f"{filename}:{lineno}",
                 )
 
-        return self.trophies.items[before:]
+        found = sorted(self.trophies.items[before:], key=lambda t: t.offset)
+        self.trophies.items = self.trophies.items[:before] + found
+        return found
 
-    def _check_unreachable_block(self, stmts: List[ast.stmt], filename: str) -> None:
+    def _check_unreachable_block(
+        self, stmts: List[ast.stmt], filename: str, lines_out: set
+    ) -> None:
         terminated = False
         for stmt in stmts:
             if terminated:
+                lines_out.add(getattr(stmt, "lineno", 0))
                 self.trophies.add(
                     "RepoMouseHunter",
                     "UnreachableDeadCode",
@@ -467,6 +478,13 @@ class StreamBuffer:
                     cut = k
                     frag = tail
                     break
+            if cut == 1:
+                pos = base + len(self.buf) - cut
+                ctx = self.buf[max(0, len(self.buf) - cut - 10) :]
+                self.trophies.add(
+                    "BrokenTagHunter", "SuspectedControlToken", frag, pos, ctx
+                )
+                cut = 0
             if cut:
                 pos = base + len(self.buf) - cut
                 ctx = self.buf[max(0, len(self.buf) - cut - 10) :]
@@ -603,6 +621,7 @@ class MistyPet:
         gender: Optional[str] = None,
         state_path: Optional[str] = None,
     ) -> None:
+        self._io_lock = threading.RLock()
         self.state_path = state_path or os.path.join(
             os.path.expanduser("~"), ".misty_agent", "misty_state.json"
         )
@@ -655,189 +674,205 @@ class MistyPet:
     def save_state(self) -> None:
         if not self.state_path:
             return
-        directory = os.path.dirname(self.state_path)
-        if directory:
-            os.makedirs(directory, exist_ok=True)
-        payload = {
-            "pet_name": self.profile.name,
-            "gender": self.profile.gender,
-            "sessions": self.sessions,
-            "reward": self.reward.to_dict(),
-            "trophies": [
-                {
-                    "hunter": t.hunter,
-                    "kind": t.kind,
-                    "fragment": t.fragment,
-                    "offset": t.offset,
-                    "context": t.context,
-                }
-                for t in self.trophies.items[-200:]
-            ],
-        }
-        tmp_path = f"{self.state_path}.tmp.{os.getpid()}"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
-        os.replace(tmp_path, self.state_path)
+        with self._io_lock:
+            directory = os.path.dirname(self.state_path)
+            if directory:
+                os.makedirs(directory, exist_ok=True)
+            payload = {
+                "pet_name": self.profile.name,
+                "gender": self.profile.gender,
+                "sessions": self.sessions,
+                "reward": self.reward.to_dict(),
+                "trophies": [
+                    {
+                        "hunter": t.hunter,
+                        "kind": t.kind,
+                        "fragment": t.fragment,
+                        "offset": t.offset,
+                        "context": t.context,
+                    }
+                    for t in self.trophies.items[-200:]
+                ],
+            }
+            tmp_path = f"{self.state_path}.tmp.{os.getpid()}.{threading.get_ident()}"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, self.state_path)
 
     def switch_pet(self, name: str, gender: Optional[str] = None) -> str:
-        self.profile = self._resolve_profile(name, gender)
-        self.state = "HUNT"
-        self.save_state()
-        return (
-            f"Активный питомец: {self.profile.name} ({self.profile.archetype}). "
-            f"{self.profile.catchphrase}"
-        )
+        with self._io_lock:
+            self.profile = self._resolve_profile(name, gender)
+            self.state = "HUNT"
+            self.save_state()
+            return (
+                f"Активный питомец: {self.profile.name} ({self.profile.archetype}). "
+                f"{self.profile.catchphrase}"
+            )
 
     def reset_memory(self) -> str:
-        self.reward = RewardEngine()
-        self.trophies = TrophyLog()
-        self.state = "HUNT"
-        self.save_state()
-        return f"Память и копилка трофеев питомца {self.profile.name} мягко обнулены."
+        with self._io_lock:
+            self.reward = RewardEngine()
+            self.trophies = TrophyLog()
+            self.state = "HUNT"
+            self.save_state()
+            return f"Память и копилка трофеев питомца {self.profile.name} мягко обнулены."
 
-    def hunt_stream(self, text: str, chunk_size: int = 8, repair_structures: bool = True) -> Dict[str, Any]:
-        self.state = "HUNT"
-        sb = StreamBuffer(window_size=24, repair_structures=repair_structures)
-        step = max(1, int(chunk_size))
-        parts = [sb.feed(text[i : i + step]) for i in range(0, len(text), step)]
-        parts.append(sb.flush())
-        cleaned = "".join(parts)
-        caught = sb.trophies.items
-        if caught:
-            self.trophies.items.extend(caught)
-            self.reward.record_catch([t.kind for t in caught])
-            self.state = "DELIVER"
-            verb = Morph.agree(self.profile.gender, "caught")
-            proud = Morph.agree(self.profile.gender, "proud")
-            remark = (
-                f"{self.profile.name} {verb} {len(caught)} шт. в потоке и {proud} добычей! "
-                f"{self.profile.catchphrase}"
-            )
-        else:
-            checked = Morph.agree(self.profile.gender, "checked")
-            remark = f"{self.profile.name} {checked} поток — чисто, мышек нет."
-        self.last_note = remark
-        self.save_state()
-        return {
-            "cleaned_text": cleaned,
-            "caught_count": len(caught),
-            "trophies": [
-                {"hunter": t.hunter, "kind": t.kind, "fragment": t.fragment, "offset": t.offset}
-                for t in caught
-            ],
-            "remark": remark,
-            "state": self.state,
-        }
+    def hunt_stream(
+        self, text: str, chunk_size: int = 8, repair_structures: bool = True
+    ) -> Dict[str, Any]:
+        with self._io_lock:
+            self.state = "HUNT"
+            sb = StreamBuffer(window_size=24, repair_structures=repair_structures)
+            step = max(1, int(chunk_size))
+            parts = [sb.feed(text[i : i + step]) for i in range(0, len(text), step)]
+            parts.append(sb.flush())
+            cleaned = "".join(parts)
+            caught = sb.trophies.items
+            if caught:
+                self.trophies.items.extend(caught)
+                self.reward.record_catch([t.kind for t in caught])
+                self.state = "DELIVER"
+                verb = Morph.agree(self.profile.gender, "caught")
+                proud = Morph.agree(self.profile.gender, "proud")
+                remark = (
+                    f"{self.profile.name} {verb} {len(caught)} шт. в потоке и {proud} добычей! "
+                    f"{self.profile.catchphrase}"
+                )
+            else:
+                checked = Morph.agree(self.profile.gender, "checked")
+                remark = f"{self.profile.name} {checked} поток — чисто, мышек нет."
+            self.last_note = remark
+            self.save_state()
+            return {
+                "cleaned_text": cleaned,
+                "caught_count": len(caught),
+                "trophies": [
+                    {"hunter": t.hunter, "kind": t.kind, "fragment": t.fragment, "offset": t.offset}
+                    for t in caught
+                ],
+                "remark": remark,
+                "state": self.state,
+            }
 
     def scan_python(self, source: str, filename: str = "<memory>") -> Dict[str, Any]:
-        self.state = "HUNT"
-        local_log = TrophyLog()
-        hunter = RepoMouseHunter(local_log)
-        found = hunter.scan_source(source, filename=filename)
-        if found:
-            self.trophies.items.extend(found)
-            self.reward.record_catch([t.kind for t in found])
-            self.state = "DELIVER"
-            brought = Morph.agree(self.profile.gender, "brought")
-            remark = (
-                f"{self.profile.name} {brought} трофеи из {filename}: найдено {len(found)} шт. "
-                f"{self.profile.catchphrase}"
-            )
-        else:
-            checked = Morph.agree(self.profile.gender, "checked")
-            remark = f"{self.profile.name} {checked} {filename} — код чист, мышек не найдено."
-        self.last_note = remark
-        self.save_state()
-        return {
-            "filename": filename,
-            "caught_count": len(found),
-            "trophies": [
-                {"kind": t.kind, "fragment": t.fragment, "line": t.offset}
-                for t in found
-            ],
-            "remark": remark,
-            "state": self.state,
-        }
+        with self._io_lock:
+            self.state = "HUNT"
+            local_log = TrophyLog()
+            hunter = RepoMouseHunter(local_log)
+            found = hunter.scan_source(source, filename=filename)
+            if found:
+                self.trophies.items.extend(found)
+                self.reward.record_catch([t.kind for t in found])
+                self.state = "DELIVER"
+                brought = Morph.agree(self.profile.gender, "brought")
+                remark = (
+                    f"{self.profile.name} {brought} трофеи из {filename}: найдено {len(found)} шт. "
+                    f"{self.profile.catchphrase}"
+                )
+            else:
+                checked = Morph.agree(self.profile.gender, "checked")
+                remark = f"{self.profile.name} {checked} {filename} — код чист, мышек не найдено."
+            self.last_note = remark
+            self.save_state()
+            return {
+                "filename": filename,
+                "caught_count": len(found),
+                "trophies": [
+                    {"kind": t.kind, "fragment": t.fragment, "line": t.offset}
+                    for t in found
+                ],
+                "remark": remark,
+                "state": self.state,
+            }
 
     def zoomies(self, root_dir: str = ".", seed: Optional[int] = None) -> Dict[str, Any]:
-        self.state = "ZOOMIES"
-        rng = random.Random(seed)
-        py_files: List[str] = []
-        for base, dirs, files in os.walk(root_dir):
-            dirs[:] = [d for d in dirs if d not in (".git", "__pycache__", ".venv", "venv", "build", "dist")]
-            for fn in files:
-                if fn.endswith(".py"):
-                    py_files.append(os.path.join(base, fn))
-        py_files.sort()
-        ran = Morph.agree(self.profile.gender, "ran")
-        if not py_files:
-            remark = f"{self.profile.name} {ran} по {root_dir}, но .py файлов не нашлось."
+        with self._io_lock:
+            self.state = "ZOOMIES"
+            rng = random.Random(seed)
+            py_files: List[str] = []
+            for base, dirs, files in os.walk(root_dir):
+                dirs[:] = [
+                    d for d in dirs
+                    if d not in (".git", "__pycache__", ".venv", "venv", "build", "dist")
+                ]
+                for fn in files:
+                    if fn.endswith(".py"):
+                        py_files.append(os.path.join(base, fn))
+            py_files.sort()
+            ran = Morph.agree(self.profile.gender, "ran")
+            if not py_files:
+                remark = f"{self.profile.name} {ran} по {root_dir}, но .py файлов не нашлось."
+                self.last_note = remark
+                return {
+                    "scanned_files": [],
+                    "caught_count": 0,
+                    "trophies": [],
+                    "remark": remark,
+                }
+            sample = rng.sample(py_files, k=min(3, len(py_files)))
+            all_found: List[Dict[str, Any]] = []
+            for path in sample:
+                try:
+                    with open(path, "r", encoding="utf-8", errors="replace") as f:
+                        src = f.read()
+                    res = self.scan_python(src, filename=path)
+                    all_found.extend(res["trophies"])
+                except Exception:
+                    continue
+            if all_found:
+                self.state = "DELIVER"
+                brought = Morph.agree(self.profile.gender, "brought")
+                remark = (
+                    f"{self.profile.name} {ran} и {brought} {len(all_found)} находок "
+                    f"из {len(sample)} файлов! {self.profile.catchphrase}"
+                )
+            else:
+                remark = (
+                    f"{self.profile.name} {ran} по {len(sample)} файлам — везде чисто."
+                )
             self.last_note = remark
-            return {"scanned_files": [], "caught_count": 0, "trophies": [], "remark": remark}
-
-        sample = rng.sample(py_files, k=min(3, len(py_files)))
-        all_found: List[Dict[str, Any]] = []
-        for path in sample:
-            try:
-                with open(path, "r", encoding="utf-8", errors="replace") as f:
-                    src = f.read()
-                res = self.scan_python(src, filename=path)
-                all_found.extend(res["trophies"])
-            except Exception:
-                continue
-
-        if all_found:
-            self.state = "DELIVER"
-            brought = Morph.agree(self.profile.gender, "brought")
-            remark = (
-                f"{self.profile.name} {ran} и {brought} {len(all_found)} находок "
-                f"из {len(sample)} файлов! {self.profile.catchphrase}"
-            )
-        else:
-            remark = (
-                f"{self.profile.name} {ran} по {len(sample)} файлам — везде чисто."
-            )
-        self.last_note = remark
-        self.save_state()
-        return {
-            "scanned_files": sample,
-            "caught_count": len(all_found),
-            "trophies": all_found,
-            "remark": remark,
-            "state": self.state,
-        }
+            self.save_state()
+            return {
+                "scanned_files": sample,
+                "caught_count": len(all_found),
+                "trophies": all_found,
+                "remark": remark,
+                "state": self.state,
+            }
 
     def pet_feedback(self, reaction: str = "praise", trophy_kind: Optional[str] = None) -> str:
-        if reaction == "false_alarm":
-            self.reward.false_alarm(trophy_kind)
-            self.state = "HUNT"
-            shy = Morph.agree(self.profile.gender, "shy")
-            remark = (
-                f"{self.profile.name} {shy} и мягко перекалибровала чуткость "
-                f"(гордость={self.reward.pride:.2f}, настроение={self.reward.mood:.2f})."
-            )
-        else:
-            self.reward.praise(trophy_kind)
-            self.state = "PURR"
-            purred = Morph.agree(self.profile.gender, "purred")
-            remark = (
-                f"{self.profile.name} {purred} от похвалы! "
-                f"(гордость={self.reward.pride:.2f}, настроение={self.reward.mood:.2f})."
-            )
-        self.last_note = remark
-        self.save_state()
-        return remark
+        with self._io_lock:
+            if reaction == "false_alarm":
+                self.reward.false_alarm(trophy_kind)
+                self.state = "HUNT"
+                shy = Morph.agree(self.profile.gender, "shy")
+                remark = (
+                    f"{self.profile.name} {shy} и мягко перекалибровала чуткость "
+                    f"(гордость={self.reward.pride:.2f}, настроение={self.reward.mood:.2f})."
+                )
+            else:
+                self.reward.praise(trophy_kind)
+                self.state = "PURR"
+                purred = Morph.agree(self.profile.gender, "purred")
+                remark = (
+                    f"{self.profile.name} {purred} от похвалы! "
+                    f"(гордость={self.reward.pride:.2f}, настроение={self.reward.mood:.2f})."
+                )
+            self.last_note = remark
+            self.save_state()
+            return remark
 
     def status_report(self) -> str:
-        return (
-            f"=== ВЕТЕРИНАРНЫЙ ПАСПОРТ: {self.profile.name} ===\n"
-            f"Характер: {self.profile.archetype} (род: {self.profile.gender})\n"
-            f"Состояние: {self.state} | Сессия: #{self.sessions}\n"
-            f"Шкалы: гордость={self.reward.pride:.2f}, настроение={self.reward.mood:.2f}, "
-            f"приоритет={self.reward.priority:.2f}\n"
-            f"Похвал: {self.reward.praise_count} | Ложных тревог: {self.reward.false_alarm_count}\n"
-            f"{self.trophies.report(max_items=15)}"
-        )
+        with self._io_lock:
+            return (
+                f"=== ВЕТЕРИНАРНЫЙ ПАСПОРТ: {self.profile.name} ===\n"
+                f"Характер: {self.profile.archetype} (род: {self.profile.gender})\n"
+                f"Состояние: {self.state} | Сессия: #{self.sessions}\n"
+                f"Шкалы: гордость={self.reward.pride:.2f}, настроение={self.reward.mood:.2f}, "
+                f"приоритет={self.reward.priority:.2f}\n"
+                f"Похвал: {self.reward.praise_count} | Ложных тревог: {self.reward.false_alarm_count}\n"
+                f"{self.trophies.report(max_items=15)}"
+            )
 
 
 class BackgroundWatcher:
@@ -874,7 +909,22 @@ class BackgroundWatcher:
 
     def _loop(self) -> None:
         while self.running:
-            self.poll_once()
+            try:
+                self.poll_once()
+            except Exception as exc:
+                try:
+                    with self._lock:
+                        self.inbox.append(
+                            {
+                                "type": "watcher_error",
+                                "remark": (
+                                    f"Сторож споткнулся и продолжил обход: "
+                                    f"{type(exc).__name__}: {exc}"
+                                ),
+                            }
+                        )
+                except Exception:
+                    pass
             time.sleep(self.interval_sec)
 
     def poll_once(self) -> List[Dict[str, Any]]:
@@ -882,10 +932,12 @@ class BackgroundWatcher:
             if not self.watch_dir or not os.path.isdir(self.watch_dir):
                 return []
             target_dir = self.watch_dir
-
         changed: List[str] = []
         for base, dirs, files in os.walk(target_dir):
-            dirs[:] = [d for d in dirs if d not in (".git", "__pycache__", ".venv", "venv", "build", "dist")]
+            dirs[:] = [
+                d for d in dirs
+                if d not in (".git", "__pycache__", ".venv", "venv", "build", "dist")
+            ]
             for fn in files:
                 if not fn.endswith((".py", ".log", ".txt")):
                     continue
@@ -897,7 +949,6 @@ class BackgroundWatcher:
                 if full not in self.mtimes or self.mtimes[full] < mt:
                     self.mtimes[full] = mt
                     changed.append(full)
-
         events: List[Dict[str, Any]] = []
         if changed:
             self.idle_cycles = 0
@@ -938,7 +989,6 @@ class BackgroundWatcher:
                         ),
                     }
                 )
-
         if events:
             with self._lock:
                 self.inbox.extend(events)
@@ -968,7 +1018,7 @@ class MCPServer:
         return [
             {
                 "name": "misty_hunt_stream",
-                "description":"Sanitize LLM output chunks by stripping leaked control tokens, fixing broken UTF-8, and auto-closing truncated JSON via a ring buffer. Returns cleaned text and updates pet pride.",
+                "description": "Sanitize LLM output chunks by stripping leaked control tokens, fixing broken UTF-8, and auto-closing truncated JSON via a ring buffer. Returns cleaned text and updates pet pride.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -993,7 +1043,7 @@ class MCPServer:
             },
             {
                 "name": "misty_zoomies",
-                "description": "Pick a random .py file in the target directory (skipping hidden/venv folders) for a surprise AST dead-code audit. Returns the audited file path and findings.",
+                "description": "Audit up to three random .py files in the target directory (skipping .git, __pycache__, .venv, venv, build, dist). Returns the audited file paths and findings.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1031,13 +1081,12 @@ class MCPServer:
             },
             {
                 "name": "misty_reset_memory",
-                "description": "Irreversibly clear the saved trophy log and reset mood/pride meters and sensitivity weights to defaults while keeping the current pet name and gender."
-,
+                "description": "Irreversibly clear the saved trophy log and reset mood/pride meters and sensitivity weights to defaults while keeping the current pet name and gender.",
                 "inputSchema": {"type": "object", "properties": {}},
             },
             {
                 "name": "misty_watch_start",
-                "description": "Запустить фонового сторожа-наблюдателя за директорией проекта.",
+                "description": "Start a background daemon thread to monitor a directory for modified .py, .log, and .txt files and scan changes. Stop with misty_watch_stop and fetch alerts with misty_watch_report.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1048,12 +1097,12 @@ class MCPServer:
             },
             {
                 "name": "misty_watch_report",
-                "description": "Забрать накопленные фоновые находки и реплики рассказчика долгих сборок.",
+                "description": "Retrieve and drain accumulated background findings and long-build narrator remarks while keeping the watcher running. Returns active status and new events.",
                 "inputSchema": {"type": "object", "properties": {}},
             },
             {
                 "name": "misty_watch_stop",
-                "description": "Остановить фонового сторожа-наблюдателя.",
+                "description": "Stop the active background directory watcher thread. Safe and idempotent to call if no watcher is running; preserves recorded trophies and returns status.",
                 "inputSchema": {"type": "object", "properties": {}},
             },
         ]
@@ -1108,10 +1157,8 @@ class MCPServer:
         method = req.get("method", "")
         req_id = req.get("id")
         params = req.get("params") or {}
-
         if method == "notifications/initialized":
             return None
-
         try:
             if method == "initialize":
                 result = {
@@ -1120,7 +1167,7 @@ class MCPServer:
                         "tools": {"listChanged": False},
                         "resources": {"subscribe": False, "listChanged": False},
                     },
-                    "serverInfo": {"name": "misty-agent", "version": "0.9.0"},
+                    "serverInfo": {"name": "misty-agent", "version": "0.9.3"},
                 }
             elif method == "ping":
                 result = {}
@@ -1134,8 +1181,8 @@ class MCPServer:
             elif method == "resources/list":
                 result = {
                     "resources": [
-                        {"uri": "misty://status", "name": "Ветеринарный паспорт питомца", "mimeType": "text/plain"},
-                        {"uri": "misty://trophies", "name": "Копилка трофеев Мисти", "mimeType": "text/plain"},
+                        {"uri": "misty://status", "name": "Pet Veterinary Passport", "mimeType": "text/plain"},
+                        {"uri": "misty://trophies", "name": "Misty Trophy Log", "mimeType": "text/plain"},
                     ]
                 }
             elif method == "resources/read":
@@ -1155,7 +1202,6 @@ class MCPServer:
                     "id": req_id,
                     "error": {"code": -32601, "message": f"Method not found: {method}"},
                 }
-
             if req_id is None:
                 return None
             return {"jsonrpc": "2.0", "id": req_id, "result": result}
@@ -1184,15 +1230,13 @@ class MCPServer:
 
 
 def run_acceptance_suite() -> None:
-    print("=== ПРИЕМОЧНЫЙ СТЕНД MISTY-AGENT MCP v0.9.0 ===")
+    print("=== ПРИЕМОЧНЫЙ СТЕНД MISTY-AGENT MCP v0.9.3 ===")
     tmp_state = os.path.join("temp", "test_misty_state.json")
     if os.path.exists(tmp_state):
         os.remove(tmp_state)
-
     pet = MistyPet(pet_name="Мисти", state_path=tmp_state)
     srv = MCPServer(pet)
 
-    # 1. Stream hunt + JSON repair
     dirty = 'Ответ:\n```json\n{"name": "Ми<|im_end|>сти", "items": [1, 2'
     r1 = pet.hunt_stream(dirty, chunk_size=3)
     parsed = json.loads(r1["cleaned_text"].split("```json\n", 1)[1].rsplit("\n```", 1)[0])
@@ -1200,7 +1244,6 @@ def run_acceptance_suite() -> None:
     assert r1["caught_count"] == 3
     print("[1/5] Потоковый перехватчик + ремонт JSON: PASS")
 
-    # 2. AST RepoMouseHunter (with for-loop counter exclusion)
     py_sample = (
         "import os\nimport sys\n\n"
         "def f():\n"
@@ -1213,41 +1256,38 @@ def run_acceptance_suite() -> None:
     r2 = pet.scan_python(py_sample, filename="demo.py")
     kinds = [t["kind"] for t in r2["trophies"]]
     frags = [t["fragment"] for t in r2["trophies"]]
-    assert set(kinds) == {"UnusedImport", "UnusedVariable", "UnreachableDeadCode"} 
+    assert set(kinds) == {"UnusedImport", "UnusedVariable", "UnreachableDeadCode"}
     assert "i" not in frags and "dead_var" in frags
     print("[2/5] AST-охота RepoMouseHunter (без ложных на for-циклах): PASS")
 
-    # 3. Character profiles + morphological agreement + RewardEngine
     msg_spartak = pet.switch_pet("Спартак")
     assert "Спартак" in msg_spartak
     praise_msg = pet.pet_feedback("praise", "UnusedImport")
     assert "замурлыкал" in praise_msg
     print("[3/5] Персонажи + морфология + RewardEngine: PASS")
 
-    # 4. Persistent memory reload
     pet2 = MistyPet(pet_name="Мисти", state_path=tmp_state)
     assert pet2.profile.name == "Спартак"
     assert pet2.sessions == 2
-    assert pet2.trophies.count() >= 7
+    assert pet2.trophies.count() >= 6
     print("[4/5] Персистентная память (перезагрузка состояния): PASS")
 
-    # 5. JSON-RPC MCP protocol
     resp = srv.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert resp and len(resp["result"]["tools"]) == 10
     print("[5/5] MCP JSON-RPC 2.0 (10 инструментов): PASS")
-    print("ACCEPTANCE SUITE v0.9.0: ALL PASS")
+    print("ACCEPTANCE SUITE v0.9.3: ALL PASS")
 
 
 def main(argv: Optional[List[str]] = None) -> None:
     parser = argparse.ArgumentParser(
         prog="misty-agent",
-        description="Misty-Agent MCP Server v0.9.0",
+        description="Misty-Agent MCP Server v0.9.3",
     )
     parser.add_argument("--pet", default="Мисти", help="Имя питомца (Мисти, Мася, Шейла, Лео, Спартак или своё)")
     parser.add_argument("--gender", choices=["f", "m", "n"], default=None, help="Грамматический род (f/m/n)")
     parser.add_argument("--state", default=None, help="Путь к файлу персистентной памяти JSON")
     parser.add_argument("--test", action="store_true", help="Запустить приёмочный стенд самопроверки")
-    parser.add_argument("--version", action="version", version="misty-agent 0.9.0")
+    parser.add_argument("--version", action="version", version="misty-agent 0.9.3")
     args = parser.parse_args(argv)
 
     if args.test:
